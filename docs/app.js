@@ -68,6 +68,7 @@ function capitalMark() { // the star-in-a-circle that marks capitals on maps
 }
 
 /* ---------- home ---------- */
+const credit = () => h('p', { class: 'credit' }, 'Game created by Dan Levy');
 const pool = () => db.region === 'All' ? COUNTRIES : COUNTRIES.filter(c => c.region === db.region);
 
 function home() {
@@ -101,7 +102,8 @@ function home() {
     h('div', { class: 'stack push' },
       h('button', { type: 'button', class: 'btn main', onclick: startSolo }, 'Practice', h('small', {}, plan)),
       btn('Family game', gameSetup),
-      btn('My progress', progress)),
+      btn('My progress', progress),
+      credit()),
   );
 }
 
@@ -124,7 +126,8 @@ function welcome() {
       h('p', {}, '193 countries. Cards you miss come back soon, and cards you know wait longer each time.'),
       inBrowser && h('p', { class: 'hook' }, 'First, add this to your Home Screen: tap Share, then Add to Home Screen. Open it from there, because progress saved in Safari does not carry over.'),
       h('h2', { style: 'margin-top:16px' }, 'Who is playing?'),
-      nameForm('Start', p => { db.active = p.id; save(); home(); })));
+      nameForm('Start', p => { db.active = p.id; save(); home(); })),
+    credit());
 }
 
 function people() {

@@ -26,6 +26,8 @@ body {
 h1, h2, p { margin: 0; }
 h1 { font: 700 44px/1 var(--display); letter-spacing: -.01em; text-wrap: balance; }
 h2 { font: 700 24px/1.1 var(--display); }
+
+.credit { color: var(--soft); font-size: 14px; text-align: center; }
 .soft { color: var(--soft); font-size: 15px; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; border: 0; background: none; padding: 0; user-select: none; -webkit-user-select: none; }
