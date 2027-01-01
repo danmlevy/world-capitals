@@ -210,4 +210,12 @@ export const COUNTRIES = REGIONS.flatMap(region =>
     const tidy = s => s.replace(/'/g, '’');
     return { id, country: tidy(country), capital: tidy(capital), tier: +tier, note: tidy(note), region, flag };
   }));
+// Flags too alike to tell apart as emoji. Never offered together as choices.
+const SAME = other => `${other}’s flag looks the same here, so either answer counts.`;
+export const TWINS = {
+  TD: ['RO', SAME('Romania')], RO: ['TD', SAME('Chad')],
+  ID: ['MC', SAME('Monaco')], MC: ['ID', SAME('Indonesia')],
+  NL: ['LU', 'Luxembourg’s flag is almost the same, with a lighter blue.'],
+  LU: ['NL', 'The flag of the Netherlands is almost the same, with a darker blue.'],
+};
 export const BY_ID = Object.fromEntries(COUNTRIES.map(c => [c.id, c]));

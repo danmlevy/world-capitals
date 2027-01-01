@@ -4,7 +4,9 @@
 //   iv  = current gap in days     due = timestamp from which it should be reviewed
 // A card with no record has never been seen.
 
-export const RATINGS = ['missed', 'hard', 'knew'];
+// 'picked' = right in multiple choice. Recognizing an answer (or guessing it, 1 in 4)
+// is weaker evidence than recalling it, so it lengthens gaps more slowly.
+export const RATINGS = ['missed', 'hard', 'knew', 'picked'];
 const START_EASE = 2.3, MIN_EASE = 1.4, MAX_EASE = 2.8, MAX_DAYS = 365;
 export const KNOWN_DAYS = 21; // a gap this long counts as "known well"
 
@@ -64,12 +66,22 @@ export function rate(prev, rating, now, rng = Math.random) {
     return schedule(Math.max(1, c.iv));
   }
 
+  if (rating === 'picked') return schedule(Math.max(c.iv + 1, c.iv * 1.5));
   if (rating === 'hard') {
     c.ease = Math.max(MIN_EASE, c.ease - 0.15);
     return schedule(Math.max(c.iv + 1, c.iv * 1.2));
   }
   c.ease = Math.min(MAX_EASE, c.ease + 0.05);
   return schedule(Math.max(c.iv + 1, c.iv * c.ease));
+}
+
+// Four answers for multiple choice: the right one plus three from the same region,
+// leaning towards countries about as well known, so none is an obvious giveaway.
+export function buildChoices(country, all, twinId, rng = Math.random) {
+  const others = all.filter(c => c.region === country.region && c.id !== country.id && c.id !== twinId)
+    .map(c => [Math.abs(c.tier - country.tier) + rng() * 2, c])
+    .sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1]);
+  return shuffle([country, ...others], rng);
 }
 
 export function shuffle(list, rng = Math.random) {

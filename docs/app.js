@@ -1,17 +1,21 @@
-import { COUNTRIES, REGIONS, BY_ID } from './countries.js';
-import { rate, buildSession, requeue, pickForPlayer, isDue, strength, dayStart } from './scheduler.js';
+import { COUNTRIES, REGIONS, BY_ID, TWINS } from './countries.js';
+import { rate, buildSession, buildChoices, requeue, pickForPlayer, isDue, strength, dayStart } from './scheduler.js';
 
 const KEY = 'capitals.v1';
 const COLORS = ['#b8442f', '#1f7049', '#2c5f9e', '#8a4a94', '#a3630a', '#2b7a80', '#a83b67', '#5a5fb0'];
-const DIRS = { cap: 'Country → Capital', rev: 'Capital → Country' };
+const DIRS = { cap: 'Country → Capital', rev: 'Capital → Country', flag: 'Flag → Country' };
+const FORMATS = { open: 'Open response', choice: 'Multiple choice' };
 const MAX_MISSES = 4; // then rest the card until tomorrow
 
 /* ---------- storage ---------- */
-const DEFAULTS = { profiles: [], active: null, dir: 'cap', region: 'All', perSession: 10, rounds: 5 };
+const DEFAULTS = { profiles: [], active: null, dir: 'cap', format: 'open', region: 'All', perSession: 10, rounds: 5 };
 let db = load();
 function load() {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY)) }; }
-  catch { return { ...DEFAULTS }; }
+  let data;
+  try { data = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY)) }; }
+  catch { data = { ...DEFAULTS }; }
+  for (const p of data.profiles) p.cards = { cap: {}, rev: {}, flag: {}, ...p.cards }; // players from older versions
+  return data;
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
@@ -24,7 +28,7 @@ function addProfile(name) {
   const p = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name,
     color: COLORS.find(c => !used.has(c)) || COLORS[db.profiles.length % COLORS.length],
-    cards: { cap: {}, rev: {} }, hooks: {},
+    cards: { cap: {}, rev: {}, flag: {} }, hooks: {},
   };
   db.profiles.push(p);
   save();
@@ -91,7 +95,9 @@ function home() {
       h('h1', {}, 'Capitals of the world'),
       h('p', { class: 'soft' }, `${known} of ${deck.length} known well`),
       h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * known / deck.length}%` }))),
-    segment('Direction', Object.entries(DIRS), db.dir, v => set('dir', v)),
+    h('div', { class: 'stack' },
+      segment('Direction', Object.entries(DIRS), db.dir, v => set('dir', v)),
+      segment('Answer by', Object.entries(FORMATS), db.format, v => set('format', v))),
     h('div', {},
       h('label', { class: 'field' }, 'Region',
         h('select', { onchange: e => set('region', e.target.value) },
@@ -150,48 +156,86 @@ function people() {
 
 /* ---------- the card, shared by practice and game ---------- */
 // options: { player, top, buttons: [[label, className, value]], onrate, showHook }
+// Open response: flip, then rate with `buttons`. Multiple choice: pick, see the answer, then Next.
 function cardScreen(id, { player, top, buttons, onrate, showHook }) {
-  const c = BY_ID[id], rev = db.dir === 'rev';
+  const c = BY_ID[id], dir = db.dir, choice = db.format === 'choice';
   let flipped = false, rated = false;
   const name = text => h('p', { class: 'name' + (text.length > 16 ? ' long' : '') }, text);
+  const flag = label => h('div', { class: 'flag', role: 'img', 'aria-label': label }, c.flag);
 
+  const hookKey = dir === 'flag' ? `${id}:flag` : id;
   const hookArea = h('div');
   const drawHook = () => {
-    const hook = player.hooks[id];
+    const hook = player.hooks[hookKey];
     hookArea.replaceChildren(...[
       hook && h('p', { class: 'hook' }, `“${hook}”`),
-      btn(hook ? 'Edit memory hook' : 'Add a memory hook', e => {
-        e.stopPropagation();
-        const text = prompt(`A picture, rhyme or silly story linking ${c.country} and ${c.capital}:`, hook || '');
+      btn(hook ? 'Edit memory hook' : 'Add a memory hook', () => {
+        const link = dir === 'flag' ? `this flag and ${c.country}` : `${c.country} and ${c.capital}`;
+        const text = prompt(`A picture, rhyme or silly story linking ${link}:`, hook || '');
         if (text === null) return;
-        if (text.trim()) player.hooks[id] = text.trim().slice(0, 140); else delete player.hooks[id];
+        if (text.trim()) player.hooks[hookKey] = text.trim().slice(0, 140); else delete player.hooks[hookKey];
         save(); drawHook();
       }, 'text-btn')].filter(Boolean));
   };
   if (showHook) drawHook();
 
-  const countrySide = [h('div', { class: 'flag', role: 'img', 'aria-label': rev ? 'Flag' : `Flag of ${c.country}` }, c.flag), name(c.country)];
+  const question = { cap: 'What is the capital?', rev: 'Which country has this capital?', flag: 'Whose flag is this?' }[dir];
+  const note = dir === 'flag' ? TWINS[id]?.[1] : c.note;
   const front = h('div', { class: 'face front' },
-    h('p', { class: 'soft' }, rev ? 'Which country has this capital?' : 'What is the capital?'),
-    h('div', { class: 'mid' }, rev ? [capitalMark(), name(c.capital)] : countrySide),
-    h('p', { class: 'soft' }, 'Say your answer, then tap to flip'));
+    h('p', { class: 'soft' }, question),
+    h('div', { class: 'mid' }, {
+      cap: () => [flag(`Flag of ${c.country}`), name(c.country)],
+      rev: () => [capitalMark(), name(c.capital)],
+      flag: () => { const f = flag('Flag'); f.classList.add('only'); return f; },
+    }[dir]()),
+    !choice && h('p', { class: 'soft' }, 'Say your answer, then tap to flip'));
   const back = h('div', { class: 'face back', tabindex: '-1', 'aria-hidden': 'true', inert: true },
     h('div', { class: 'mid' },
-      rev ? countrySide : [capitalMark(), name(c.capital)],
-      h('p', { class: 'sub' }, rev ? `Capital: ${c.capital}` : `${c.flag} ${c.country}`),
-      c.note && h('p', { class: 'note' }, c.note),
+      dir === 'cap' ? [capitalMark(), name(c.capital)] : [flag(`Flag of ${c.country}`), name(c.country)],
+      h('p', { class: 'sub' }, dir === 'cap' ? `${c.flag} ${c.country}` : `Capital: ${c.capital}`),
+      note && h('p', { class: 'note' }, note),
       showHook && hookArea));
   const card = h('div', { class: 'card' }, front, back);
-
-  const give = v => { if (flipped && !rated) { rated = true; onrate(v); } };
-  const rates = h('div', { class: 'rates' }, buttons.map(([label, cls, v]) => btn(label, () => give(v), `rate ${cls}`)));
-  const foot = h('div', { style: 'min-height:64px' }, btn('Show answer', () => flip(), 'btn main'));
-  const flip = () => {
-    if (flipped) return;
+  const turnOver = () => {
     flipped = true;
     card.classList.add('flipped');
     front.setAttribute('aria-hidden', 'true'); front.inert = true;
     back.removeAttribute('aria-hidden'); back.inert = false;
+  };
+  const give = v => { if (flipped && !rated) { rated = true; onrate(v); } };
+
+  if (choice) {
+    const label = x => dir === 'cap' ? x.capital : x.country;
+    const options = buildChoices(c, COUNTRIES, dir === 'flag' ? TWINS[id]?.[0] : null);
+    const next = h('div', { class: 'next' }, h('p', { class: 'soft' }, 'Think of the answer first, then pick'));
+    const pick = x => {
+      if (flipped) return;
+      const right = x === c;
+      turnOver();
+      options.forEach((o, i) => {
+        const b = choices[i];
+        b.disabled = true;
+        if (o === c) { b.classList.add('right'); b.prepend('✓ '); }
+        else if (o === x) { b.classList.add('wrong'); b.prepend('✗ '); }
+      });
+      const go = () => give(right ? 'picked' : 'missed');
+      const nextBtn = btn(right ? 'Correct! Next' : 'Not quite. Next', go, 'btn main');
+      next.replaceChildren(nextBtn);
+      nextBtn.focus({ preventScroll: true });
+      keys = { ' ': go, Enter: go };
+    };
+    const choices = options.map(o => btn(label(o), () => pick(o), 'opt'));
+    show(top, h('div', { class: 'scene short' }, card), h('div', { class: 'opts' }, choices), next);
+    keys = {};
+    options.forEach((o, i) => { keys[i + 1] = () => pick(o); });
+    return;
+  }
+
+  const rates = h('div', { class: 'rates' }, buttons.map(([label, cls, v]) => btn(label, () => give(v), `rate ${cls}`)));
+  const foot = h('div', { style: 'min-height:64px' }, btn('Show answer', () => flip(), 'btn main'));
+  const flip = () => {
+    if (flipped) return;
+    turnOver();
     foot.replaceChildren(rates);
     back.focus({ preventScroll: true });
   };
@@ -249,7 +293,7 @@ function undoSolo() {
 
 const missList = ids => h('ul', { class: 'list' }, ids.map(id => {
   const c = BY_ID[id];
-  return h('li', {}, h('span', { class: 'f' }, c.flag), h('span', {}, h('b', {}, c.capital), h('br'), c.country));
+  return h('li', {}, h('span', { class: 'f' }, c.flag), h('span', {}, h('b', {}, db.dir === 'flag' ? c.country : c.capital), h('br'), db.dir === 'flag' ? c.capital : c.country));
 }));
 
 function soloDone() {
@@ -282,6 +326,7 @@ function gameSetup() {
       if (name) { picked.add(addProfile(name).id); gameSetup(); }
     }, 'text-btn'),
     segment('Direction', Object.entries(DIRS), db.dir, v => { db.dir = v; save(); gameSetup(); }),
+    segment('Answer by', Object.entries(FORMATS), db.format, v => { db.format = v; save(); gameSetup(); }),
     segment('Cards each', [5, 10, 15].map(n => [n, `${n} cards each`]), db.rounds, v => { db.rounds = v; save(); gameSetup(); }),
     h('div', { class: 'push' }, btn(players.length < 2 ? 'Choose at least 2 players' : 'Start game', () => {
       game = { players, turn: 0, scores: players.map(() => 0), used: new Set(), missed: [] };
@@ -307,7 +352,7 @@ function nextTurn() {
     onrate: v => {
       const cards = cardsOf(player);
       cards[id] = rate(cards[id], v, Date.now()).card;
-      if (v === 'knew') g.scores[i]++; else if (!g.missed.includes(id)) g.missed.push(id);
+      if (v !== 'missed') g.scores[i]++; else if (!g.missed.includes(id)) g.missed.push(id);
       g.used.add(id); g.turn++;
       save(); nextTurn();
     },
