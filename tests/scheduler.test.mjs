@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COUNTRIES, REGIONS } from '../docs/countries.js';
-import { rate, buildSession, requeue, pickForPlayer, dayStart, isDue, weakness, strength } from '../docs/scheduler.js';
+import { COUNTRIES, REGIONS, TWINS, BY_ID } from '../docs/countries.js';
+import { rate, buildChoices, buildSession, requeue, pickForPlayer, dayStart, isDue, weakness, strength } from '../docs/scheduler.js';
 
 const DAY = 864e5, now = new Date(2026, 11, 28, 20).getTime(), mid = () => 0.5;
 
@@ -32,6 +32,21 @@ test('gaps grow when known and shrink when missed', () => {
 test('hard gives a shorter gap than knew', () => {
   const c = rate(null, 'knew', now, mid).card;
   assert.ok(rate(c, 'hard', c.due, mid).card.iv < rate(c, 'knew', c.due, mid).card.iv);
+});
+test('multiple choice: a first right pick is drilled, and gaps grow more slowly', () => {
+  let r = rate(null, 'picked', now, mid); assert.equal(r.gap, 8); assert.equal(r.card.s, 'learning');
+  r = rate(r.card, 'picked', now, mid); assert.equal(r.gap, null); assert.equal(r.card.due, dayStart(now, 1));
+  const c = { ...rate(null, 'knew', now, mid).card, iv: 10 };
+  const p = rate(c, 'picked', c.due, mid).card.iv;
+  assert.ok(p > 10 && p < rate(c, 'knew', c.due, mid).card.iv);
+});
+test('choices: four different answers from one region, never a lookalike flag', () => {
+  for (let n = 0; n < 20; n++) for (const c of COUNTRIES) {
+    const twin = TWINS[c.id]?.[0], o = buildChoices(c, COUNTRIES, twin);
+    assert.equal(new Set(o).size, 4); assert.ok(o.includes(c));
+    assert.ok(o.every(x => x.region === c.region)); assert.ok(!o.some(x => x.id === twin));
+  }
+  for (const [a, [b]] of Object.entries(TWINS)) assert.equal(TWINS[b][0], a), assert.ok(BY_ID[b]);
 });
 test('answering early does not stretch the schedule', () => {
   const c = rate(null, 'knew', now, mid).card;
