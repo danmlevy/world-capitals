@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { COUNTRIES, REGIONS, TWINS, BY_ID } from '../docs/countries.js';
-import { rate, buildChoices, buildSession, requeue, pickForPlayer, dayStart, isDue, weakness, strength } from '../docs/scheduler.js';
+import { rate, buildChoices, buildSession, requeue, pickForPlayer, LEVELS, dayStart, isDue, weakness, strength } from '../docs/scheduler.js';
 
 const DAY = 864e5, now = new Date(2026, 11, 28, 20).getTime(), mid = () => 0.5;
 
@@ -87,6 +87,13 @@ test('weak cards appear much more often over 90 simulated days', () => {
   const w = avg(c => weak.has(c.id)), k = avg(c => !weak.has(c.id));
   console.log(`   average showings: weak ${w.toFixed(1)}, known ${k.toFixed(1)}`);
   assert.ok(w > 2 * k);
+});
+test('levels overlap sensibly and medium mixes tiers from the first game', () => {
+  const pool = l => COUNTRIES.filter(c => LEVELS[l].includes(c.tier));
+  assert.deepEqual(['easy', 'medium', 'hard'].map(l => pool(l).length), [70, 137, 123]);
+  const used = new Set(), tiers = new Set();
+  for (let i = 0; i < 60; i++) { const id = pickForPlayer(pool('medium'), {}, used); used.add(id); tiers.add(BY_ID[id].tier); }
+  assert.deepEqual([...tiers].sort(), [1, 2]);
 });
 test('game picks never repeat until the deck runs out', () => {
   const used = new Set();
