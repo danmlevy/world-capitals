@@ -144,14 +144,17 @@ export function requeue(queue, id, gap, finished, rng = Math.random) {
   return q;
 }
 
-// Family game: a card pitched at this player. Mostly their shaky cards,
-// otherwise a new one from the best-known countries left.
+// Family game levels: which country tiers each one draws from.
+export const LEVELS = { easy: [1], medium: [1, 2], hard: [2, 3] };
+
+// Family game: a card for this player from `pool` (their level's countries).
+// Half their shaky cards, half new ones in any order, so a level feels the same from the start.
 export function pickForPlayer(pool, cards, used, rng = Math.random) {
   let open = pool.filter(c => !used.has(c.id));
   if (!open.length) open = pool;
   const seen = open.filter(c => cards[c.id]);
-  const fresh = newInOrder(open, cards, rng);
-  if (seen.length && (!fresh.length || rng() < 0.65)) {
+  const fresh = shuffle(open.filter(c => !cards[c.id]), rng);
+  if (seen.length && (!fresh.length || rng() < 0.5)) {
     return pickWeighted(seen, c => weakness(cards[c.id]), rng).id;
   }
   return fresh[0].id;

@@ -1,10 +1,11 @@
 import { COUNTRIES, REGIONS, BY_ID, TWINS } from './countries.js';
-import { rate, buildSession, buildChoices, requeue, pickForPlayer, isDue, strength, dayStart } from './scheduler.js';
+import { rate, buildSession, buildChoices, requeue, pickForPlayer, isDue, strength, dayStart, LEVELS } from './scheduler.js';
 
 const KEY = 'capitals.v1';
 const COLORS = ['#b8442f', '#1f7049', '#2c5f9e', '#8a4a94', '#a3630a', '#2b7a80', '#a83b67', '#5a5fb0'];
 const DIRS = { cap: 'Country → Capital', rev: 'Capital → Country', flag: 'Flag → Country' };
 const FORMATS = { open: 'Open response', choice: 'Multiple choice' };
+const LEVEL_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const MAX_MISSES = 4; // then rest the card until tomorrow
 
 /* ---------- storage ---------- */
@@ -14,7 +15,10 @@ function load() {
   let data;
   try { data = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY)) }; }
   catch { data = { ...DEFAULTS }; }
-  for (const p of data.profiles) p.cards = { cap: {}, rev: {}, flag: {}, ...p.cards }; // players from older versions
+  for (const p of data.profiles) { // players from older versions
+    p.cards = { cap: {}, rev: {}, flag: {}, ...p.cards };
+    p.level ??= 'medium';
+  }
   return data;
 }
 function save() {
@@ -28,7 +32,7 @@ function addProfile(name) {
   const p = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name,
     color: COLORS.find(c => !used.has(c)) || COLORS[db.profiles.length % COLORS.length],
-    cards: { cap: {}, rev: {}, flag: {} }, hooks: {},
+    cards: { cap: {}, rev: {}, flag: {} }, hooks: {}, level: 'medium',
   };
   db.profiles.push(p);
   save();
@@ -313,14 +317,15 @@ function soloDone() {
 let picked = null, game;
 function gameSetup() {
   picked ??= new Set(db.profiles.map(p => p.id));
-  const players = db.profiles.filter(p => picked.has(p.id));
+  const players = db.profiles.filter(p => picked.has(p.id)), scroll = scrollY;
   show(
     h('div', { class: 'row' }, h('h2', {}, 'Family game'), btn('Cancel', home, 'text-btn')),
-    h('p', { class: 'soft' }, 'Take turns on one phone. Each player gets cards that suit what they know, so beginners and experts can compete.'),
-    h('div', { class: 'stack' }, db.profiles.map(p => h('button', {
+    h('p', { class: 'soft' }, 'Take turns on one phone. Give each player a level. Easy: well-known countries. Medium: adds trickier ones. Hard: no well-known ones.'),
+    h('div', { class: 'stack' }, db.profiles.map(p => [h('button', {
       type: 'button', class: 'pick', 'aria-pressed': String(picked.has(p.id)),
       onclick: () => { picked.has(p.id) ? picked.delete(p.id) : picked.add(p.id); gameSetup(); },
-    }, dot(p), p.name, h('span', { class: 'end' }, picked.has(p.id) ? 'Playing' : 'Sitting out')))),
+    }, dot(p), p.name, h('span', { class: 'end' }, picked.has(p.id) ? 'Playing' : 'Sitting out')),
+      picked.has(p.id) && segment(`Level for ${p.name}`, Object.entries(LEVEL_NAMES), p.level, v => { p.level = v; save(); gameSetup(); })]).flat()),
     btn('Add a player', () => {
       const name = prompt('Name of the new player:')?.trim().slice(0, 20);
       if (name) { picked.add(addProfile(name).id); gameSetup(); }
@@ -332,18 +337,19 @@ function gameSetup() {
       game = { players, turn: 0, scores: players.map(() => 0), used: new Set(), missed: [] };
       nextTurn();
     }, 'btn main', { disabled: players.length < 2 })));
+  scrollTo(0, scroll);
 }
 
 function nextTurn() {
   const g = game, n = g.players.length;
   if (g.turn >= n * db.rounds) return gameDone();
   const i = g.turn % n, player = g.players[i];
-  const id = pickForPlayer(COUNTRIES, cardsOf(player), g.used);
+  const id = pickForPlayer(COUNTRIES.filter(c => LEVELS[player.level].includes(c.tier)), cardsOf(player), g.used);
   cardScreen(id, {
     player, showHook: false,
     top: h('div', { class: 'stack' },
       h('div', { class: 'row' },
-        h('div', { class: 'who' }, dot(player), h('h2', {}, `${player.name}’s turn`)),
+        h('div', { class: 'who' }, dot(player), h('h2', {}, `${player.name}’s turn`), h('span', { class: 'soft' }, LEVEL_NAMES[player.level])),
         btn('End', () => { if (!g.turn) home(); else if (confirm('End the game now?')) gameDone(); }, 'text-btn')),
       h('div', { class: 'scores' }, g.players.map((p, j) =>
         h('span', { class: j === i ? 'now' : '' }, h('i', { style: `background:${p.color}` }), `${p.name} ${g.scores[j]}`)),
@@ -366,7 +372,7 @@ function gameDone() {
   const order = g.players.map((p, i) => [p, g.scores[i]]).sort((a, b) => b[1] - a[1]);
   show(
     h('h1', {}, best === 0 ? 'No points this time' : winners.length > 1 ? `Tie: ${list}` : `${list} wins`),
-    h('div', { class: 'stack' }, order.map(([p, s]) => h('div', { class: 'pick' }, dot(p), p.name, h('span', { class: 'end' }, plural(s, 'point'))))),
+    h('div', { class: 'stack' }, order.map(([p, s]) => h('div', { class: 'pick' }, dot(p), h('span', {}, p.name, ' ', h('span', { class: 'soft' }, LEVEL_NAMES[p.level])), h('span', { class: 'end' }, plural(s, 'point'))))),
     g.missed.length > 0 && h('div', {}, h('h2', {}, 'The ones that got away'),
       h('p', { class: 'soft' }, 'Whoever missed a card will see it again in their own practice.'), missList(g.missed)),
     h('div', { class: 'stack push' }, btn('Play again', gameSetup, 'btn main'), btn('Home', home)));
